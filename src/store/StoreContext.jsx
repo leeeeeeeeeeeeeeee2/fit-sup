@@ -1,10 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { DEFAULT_DESIGN, QTY_MAX } from '../data/options.js'
 import { normalizeDesign } from '../lib/design.js'
 import { cartCount } from '../lib/price.js'
 
-// 장바구니·로그인 상태·저장한 디자인·만들던 디자인을 브라우저(localStorage)에 보관
+// 장바구니·로그인 상태·저장한 디자인은 브라우저(localStorage)에 보관
+// 만들던 디자인(draft)은 지금 탭(sessionStorage)에만 보관: 새로고침하면 남고, 사이트를 새로 열면 새 보드로 시작
 const STORAGE_KEY = 'fitsup'
+const DRAFT_KEY = 'fitsup-draft'
+
+// 만들던 보드를 이어 가는 페이지: 보드 만들기, 로그인(하던 일 이어서), 바로 결제
+// 이 밖의 페이지로 나가면 만들던 보드는 처음 상태로 돌아감 (다시 들어오면 새 보드)
+const KEEP_DRAFT_PATHS = ['/build', '/login', '/checkout']
 
 const INITIAL = {
   draft: DEFAULT_DESIGN,
@@ -22,9 +29,11 @@ const INITIAL = {
 function load() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return INITIAL
-    const saved = JSON.parse(raw)
-    return { ...INITIAL, ...saved, draft: normalizeDesign(saved.draft) }
+    const saved = raw ? JSON.parse(raw) : {}
+    const rawDraft = sessionStorage.getItem(DRAFT_KEY)
+    // 예전 버전이 localStorage에 남긴 draft는 쓰지 않음
+    const draft = rawDraft ? normalizeDesign(JSON.parse(rawDraft)) : DEFAULT_DESIGN
+    return { ...INITIAL, ...saved, draft }
   } catch {
     return INITIAL
   }
@@ -45,11 +54,21 @@ export function StoreProvider({ children }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+      const { draft, ...rest } = state
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(rest))
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
     } catch {
       // 저장소를 쓸 수 없는 환경이면 화면 안에서만 유지
     }
   }, [state])
+
+  // 보드 만들기에서 다른 페이지로 나가면 만들던 보드를 처음 상태로 되돌림
+  // (로그인하러 가거나 바로 결제로 갈 때는 유지, 내 디자인에서 '이어서 꾸미기'는 setDraft로 따로 불러옴)
+  const { pathname } = useLocation()
+  useEffect(() => {
+    if (KEEP_DRAFT_PATHS.includes(pathname)) return
+    setState((s) => (s.draft === DEFAULT_DESIGN ? s : { ...s, draft: DEFAULT_DESIGN }))
+  }, [pathname])
 
   const hideToast = useCallback(() => {
     clearTimeout(timer.current)
